@@ -41,7 +41,7 @@ A troca usa `mv -T` (rename(2) atômico), com `ln -sfn` só onde `mv -T` não ex
 
 ## Interface interativa
 
-`madeploy tui production` abre 6 telas: Painel, Arquivos (com diff local × produção e filtro `/`), Banco (instruções por risco e SQL completo), Permissões, Execução (etapas, barra de progresso e log ao vivo; `c` cancela entre etapas) e Releases (`enter` faz rollback). Funciona em 80×24, respeita `NO_COLOR` e tem ajuda no `?`. Deploy e rollback pedem para digitar o nome do ambiente. A TUI só chama as mesmas funções dos comandos: o plano é recalculado sob o lock e, se mudou desde a tela, o deploy recusa.
+`madeploy tui` (escolhe o ambiente numa lista) ou `madeploy tui production` abre 6 telas: Painel (situação e próximo passo), Arquivos (diff produção × repositório e filtro `/`), Banco (instruções por risco e SQL completo), Permissões, Execução (etapas, progresso e log ao vivo; `c` cancela entre etapas) e Releases. Deploy (`d`) e rollback (`enter` em Releases) são **assistentes**: revisar → decidir (drift, migrações destrutivas) → confirmar digitando o ambiente → executar. Nada muda no servidor antes da confirmação, e `esc` volta um passo. Funciona a partir de 60 colunas, respeita `NO_COLOR` e tem ajuda no `?`. A TUI só chama as mesmas funções dos comandos: o plano é recalculado sob o lock e, se mudou desde a tela, o deploy recusa.
 
 ## Dia a dia
 

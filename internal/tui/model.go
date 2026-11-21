@@ -46,7 +46,7 @@ type Actions struct {
 	Load     func(ctx context.Context) (Snapshot, error)
 	FileDiff func(ctx context.Context, path string) (string, error)
 	// Deploy must refuse if the plan computed under the lock differs from shown.
-	Deploy   func(ctx context.Context, emit deploy.Emitter, shown *deploy.Plan) error
+	Deploy   func(ctx context.Context, emit deploy.Emitter, shown *deploy.Plan, opt DeployOptions) error
 	Rollback func(ctx context.Context, id string, emit deploy.Emitter) error
 }
 
@@ -79,12 +79,6 @@ type stepState struct {
 	name, status, duration string // status: wait, run, ok, fail
 }
 
-type confirmState struct {
-	what  string
-	input textinput.Model
-	run   func(m *model) tea.Cmd
-}
-
 // sender lets actions running in commands push events into the program.
 type sender struct{ send func(tea.Msg) }
 
@@ -110,7 +104,8 @@ type model struct {
 	detailTitle string
 	vp          viewport.Model
 
-	confirm *confirmState
+	wiz  *wizard // guided deploy/rollback in progress
+	flow *wizard // the flow being executed (stepper on the execution screen)
 
 	running   bool
 	cancel    context.CancelFunc
@@ -176,9 +171,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case doneMsg:
 		m.running, m.cancel = false, nil
 		m.resultErr = msg.err != nil
-		m.result = "concluído"
+		m.result = "concluído · 1 painel · 6 releases"
 		if msg.err != nil {
-			m.result = msg.err.Error()
+			m.result = msg.err.Error() + " · log acima · 6 releases para rollback"
 		}
 		m.loading = true
 		return m, m.load()
@@ -226,8 +221,8 @@ func (m model) onKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Quit
 	}
-	if m.confirm != nil {
-		return m.onConfirmKey(k)
+	if m.wiz != nil {
+		return m.onWizardKey(k)
 	}
 	if m.filtering {
 		switch key {
@@ -289,7 +284,7 @@ func (m model) onKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m.cancelRun(), nil
 		}
 	case "d":
-		return m.askDeploy()
+		return m.startDeployWizard()
 	case "enter":
 		return m.open()
 	default:
@@ -308,48 +303,6 @@ func (m model) cancelRun() model {
 		m.result = "cancelamento pedido: o deploy para antes da próxima etapa"
 	}
 	return m
-}
-
-// onConfirmKey handles the "type the environment name" prompt.
-func (m model) onConfirmKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	switch k.String() {
-	case "esc":
-		m.confirm = nil
-		return m, nil
-	case "enter":
-		c := m.confirm
-		m.confirm = nil
-		if strings.TrimSpace(c.input.Value()) != m.env {
-			m.result, m.resultErr = "confirmação não confere: nada foi feito", true
-			return m, nil
-		}
-		cmd := c.run(&m)
-		return m, cmd
-	}
-	var cmd tea.Cmd
-	m.confirm.input, cmd = m.confirm.input.Update(k)
-	return m, cmd
-}
-
-func (m model) ask(what string, run func(m *model) tea.Cmd) (tea.Model, tea.Cmd) {
-	in := textinput.New()
-	in.Placeholder = m.env
-	m.confirm = &confirmState{what: what, input: in, run: run}
-	return m, m.confirm.input.Focus()
-}
-
-func (m model) askDeploy() (tea.Model, tea.Cmd) {
-	if m.running || m.snap == nil || m.snap.Plan == nil {
-		return m, nil
-	}
-	if m.snap.Plan.NoOp() {
-		m.result, m.resultErr = "nada a fazer: o servidor já está no commit local", false
-		return m, nil
-	}
-	shown := m.snap.Plan
-	return m.ask("o deploy em "+m.env, func(mm *model) tea.Cmd {
-		return mm.start(func(ctx context.Context) error { return mm.act.Deploy(ctx, mm.emit, shown) })
-	})
 }
 
 // start switches to the execution screen and runs fn in a command.
@@ -393,10 +346,7 @@ func (m model) open() (tea.Model, tea.Cmd) {
 		if i >= len(rels) || rels[i].Current || m.running {
 			return m, nil
 		}
-		id := rels[i].ID
-		return m.ask("o rollback para "+id, func(mm *model) tea.Cmd {
-			return mm.start(func(ctx context.Context) error { return mm.act.Rollback(ctx, id, mm.emit) })
-		})
+		return m.startRollbackWizard(rels[i])
 	}
 	return m, nil
 }

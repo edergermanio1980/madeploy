@@ -338,7 +338,7 @@ func (e *env) tuiSmoke() {
 		_ = cmd.Process.Kill()
 		t.Fatalf("TUI não mostrou %q:\n%q", want, out.String())
 	}
-	wait("implantado")
+	wait("Situação")
 	_, _ = in.Write([]byte("6"))
 	wait("ANTES")
 	_, _ = in.Write([]byte("q"))

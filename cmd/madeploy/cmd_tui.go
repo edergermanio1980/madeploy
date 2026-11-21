@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -19,14 +20,18 @@ import (
 
 func tuiCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "tui <ambiente>",
-		Short: "Interface interativa: painel, arquivos, banco, permissões, execução e releases",
-		Args:  cobra.ExactArgs(1),
+		Use:   "tui [ambiente]",
+		Short: "Interface interativa com assistentes de deploy e rollback (sem ambiente: escolhe na lista)",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !isTTY(os.Stdin) || !isTTY(os.Stdout) {
 				return errors.New("a TUI precisa de um terminal; em CI use os comandos com --yes/--json")
 			}
-			a, err := connect(args[0])
+			env, err := pickEnv(cmd.Context(), args)
+			if err != nil || env == "" {
+				return err
+			}
+			a, err := connect(env)
 			if err != nil {
 				return err
 			}
@@ -34,6 +39,28 @@ func tuiCmd() *cobra.Command {
 			return tui.Run(cmd.Context(), a.env, tuiActions(a))
 		},
 	}
+}
+
+// pickEnv returns the environment named on the command line or asks for one.
+func pickEnv(ctx context.Context, args []string) (string, error) {
+	if len(args) == 1 {
+		return args[0], nil
+	}
+	cfg, _, err := loadConfig()
+	if err != nil {
+		return "", err
+	}
+	names := make([]string, 0, len(cfg.Environments))
+	for n := range cfg.Environments {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	choices := make([]tui.EnvChoice, 0, len(names))
+	for _, n := range names {
+		e := cfg.Environments[n]
+		choices = append(choices, tui.EnvChoice{Name: n, SSH: e.SSH, Path: e.Path, Strategy: e.Strategy, Branch: e.Branch})
+	}
+	return tui.PickEnv(ctx, choices)
 }
 
 // tuiActions wires the TUI to exactly the functions the CLI commands use.
@@ -54,17 +81,22 @@ func tuiActions(a *app) tui.Actions {
 			}
 			return strings.Join(tui.LineDiff(string(remote), string(local)), "\n"), nil
 		},
-		Deploy: func(ctx context.Context, emit deploy.Emitter, shown *deploy.Plan) error {
+		Deploy: func(ctx context.Context, emit deploy.Emitter, shown *deploy.Plan, opt tui.DeployOptions) error {
 			id := deploy.NewID(time.Now())
 			a.d.ID = id
 			if len(a.cfg.Databases) > 0 {
-				a.d.Migrator = a.runner(nil, db.Options{}, id)
+				a.d.Migrator = a.runner(nil, db.Options{AllowDestructive: opt.AllowDestructive, AllowLarge: opt.AllowLarge}, id)
+			}
+			// the plan under the lock already has the drift policy applied
+			expected := *shown
+			if err := deploy.ApplyDriftPolicy(&expected, opt.OnDrift); err != nil {
+				return err
 			}
 			local, closeLog := localLog(a.root, id, emit)
 			defer closeLog()
 			a.d.Emit = deploy.AppendLog(ctx, a.host, a.d.MD(), id, local)
-			_, err := a.d.Run(ctx, deploy.Options{Confirm: func(p *deploy.Plan) bool {
-				if !samePlan(p, shown) {
+			_, err := a.d.Run(ctx, deploy.Options{OnDrift: opt.OnDrift, Confirm: func(p *deploy.Plan) bool {
+				if !samePlan(p, &expected) {
 					emit(deploy.Event{Time: time.Now().UTC(), Step: "plan", Level: "error", Msg: "o plano mudou desde a tela (r recarrega); nada foi feito"})
 					return false
 				}

@@ -42,26 +42,37 @@ func fit(s string, w int) string {
 
 type fileRow struct{ kind, path string }
 
-func (m model) fileRows() []fileRow {
+var kindStyle = map[string]lipgloss.Style{"A": fg(colGreen), "M": fg(colYellow), "R": fg(colAccent), "D": fg(colRed), "!": fg(colRed).Bold(true)}
+
+// allFileRows lists drift first (it needs a decision), then uploads, then deletions.
+func (m model) allFileRows() []fileRow {
 	if m.snap == nil || m.snap.Plan == nil {
 		return nil
 	}
 	p := m.snap.Plan
-	q := strings.ToLower(m.filter.Value())
 	var rows []fileRow
-	add := func(kind, path string) {
-		if q == "" || strings.Contains(strings.ToLower(path), q) {
-			rows = append(rows, fileRow{kind, path})
-		}
-	}
 	for _, d := range p.Files.Drift {
-		add("!", d.Path)
+		rows = append(rows, fileRow{"!", d.Path})
 	}
 	for _, f := range p.Files.Upload {
-		add(f.Status, f.Path)
+		rows = append(rows, fileRow{f.Status, f.Path})
 	}
 	for _, f := range p.Files.Delete {
-		add("D", f)
+		rows = append(rows, fileRow{"D", f})
+	}
+	return rows
+}
+
+func (m model) fileRows() []fileRow {
+	q := strings.ToLower(m.filter.Value())
+	if q == "" {
+		return m.allFileRows()
+	}
+	var rows []fileRow
+	for _, r := range m.allFileRows() {
+		if strings.Contains(strings.ToLower(r.path), q) {
+			rows = append(rows, r)
+		}
 	}
 	return rows
 }
@@ -110,17 +121,17 @@ func (m model) View() tea.View {
 
 func (m model) render() string {
 	var b strings.Builder
-	head := "madeploy · " + m.env
-	if m.snap != nil {
-		head += fmt.Sprintf(" · %s:%s [%s]", m.snap.SSH, m.snap.Path, m.snap.Strategy)
+	b.WriteString(m.header() + "\n")
+	switch {
+	case m.wiz != nil:
+		b.WriteString(m.stepper(m.wiz, false, false) + "\n")
+	case m.screen == scrExec && m.flow != nil:
+		b.WriteString(m.stepper(m.flow, !m.running, !m.running && m.resultErr) + "\n")
+	default:
+		b.WriteString(m.tabs() + "\n")
 	}
-	b.WriteString(m.paint(fit(head, m.w), lipgloss.NewStyle().Bold(true)) + "\n")
-	b.WriteString(m.tabs() + "\n")
 	lines := strings.Split(strings.TrimRight(m.body(), "\n"), "\n")
 	h := m.bodyHeight()
-	if m.confirm != nil { // the prompt takes two footer lines
-		h--
-	}
 	if len(lines) > h {
 		lines = lines[:h]
 	}
@@ -130,6 +141,45 @@ func (m model) render() string {
 	b.WriteString(strings.Join(lines, "\n") + "\n\n")
 	b.WriteString(m.footer())
 	return b.String()
+}
+
+// header: "madeploy  production · sisvita-prod:/var/www/html · inplace      ● 3 mudança(s)".
+// On a narrow terminal the location is dropped first, then the status.
+func (m model) header() string {
+	name := m.paint("madeploy", lipgloss.NewStyle().Bold(true)) + "  " + m.paint(m.env, lipgloss.NewStyle().Bold(true).Foreground(colAccent))
+	text, st := m.status()
+	right := m.paint(text, st)
+	room := m.w - lipgloss.Width(name) - lipgloss.Width(right) - 2
+	if room < 0 {
+		return fit("madeploy  "+m.env, m.w)
+	}
+	left := name
+	if m.snap != nil && room >= 12 {
+		left += m.paint(fit(fmt.Sprintf(" · %s · %s:%s", orDash(m.snap.Strategy), m.snap.SSH, m.snap.Path), room), fg(colDim))
+	}
+	return left + strings.Repeat(" ", m.w-lipgloss.Width(left)-lipgloss.Width(right)) + right
+}
+
+// status is the one-glance state of the environment.
+func (m model) status() (string, lipgloss.Style) {
+	switch {
+	case m.running:
+		return "▶ executando", fg(colAccent).Bold(true)
+	case m.loading && m.snap == nil:
+		return "… carregando", fg(colDim)
+	case m.err != nil:
+		return "✗ erro ao carregar", fg(colRed).Bold(true)
+	case m.snap == nil || m.snap.Plan == nil:
+		return "", lipgloss.NewStyle()
+	case m.snap.Locked:
+		return "■ lock ativo", fg(colYellow).Bold(true)
+	case len(m.snap.Plan.Files.Drift) > 0:
+		return "▲ drift no servidor", fg(colYellow).Bold(true)
+	case m.snap.Plan.NoOp():
+		return "✓ em dia", fg(colGreen)
+	}
+	p := m.snap.Plan
+	return fmt.Sprintf("● %d mudança(s) para enviar", len(p.Files.Upload)+len(p.Files.Delete)+len(p.Migrations)), fg(colAccent)
 }
 
 func (m model) tabs() string {
@@ -156,9 +206,10 @@ func (m model) tabs() string {
 }
 
 func (m model) footer() string {
+	dim := func(t string) string { return m.paint(fit(t, m.w), fg(colDim)) }
 	switch {
-	case m.confirm != nil:
-		return fit("Para confirmar "+m.confirm.what+", digite o nome do ambiente:", m.w) + "\n" + m.confirm.input.View()
+	case m.wiz != nil:
+		return dim(m.wizardFooter())
 	case m.filtering:
 		return "/ " + m.filter.View()
 	case m.result != "":
@@ -168,21 +219,34 @@ func (m model) footer() string {
 		}
 		return m.paint(fit(strings.ReplaceAll(m.result, "\n", " · "), m.w), st)
 	case m.running:
-		return fit("executando… c cancela entre etapas · ↑↓ rola o log · 1-6 telas", m.w)
+		return dim("c cancela entre etapas · ↑↓ rola o log")
+	case m.help || m.detail:
+		return dim("↑↓ rolar · esc voltar")
 	}
-	return m.paint(fit("1-6/tab telas · ↑↓ mover · enter abrir · / filtro · d deploy · r recarregar · ? ajuda · q sair", m.w), fg(colDim))
+	hints := map[int]string{
+		scrDash:     "d deploy · tab/1-6 telas · r recarregar · ? ajuda · q sair",
+		scrFiles:    "↑↓ mover · enter diff · / filtrar · d deploy · ? ajuda · q sair",
+		scrDB:       "↑↓ mover · enter SQL completo · d deploy · ? ajuda · q sair",
+		scrPerms:    "d deploy · tab/1-6 telas · ? ajuda · q sair",
+		scrExec:     "↑↓ rola o log · 1 painel · 6 releases · ? ajuda · q sair",
+		scrReleases: "↑↓ mover · enter rollback para a linha · ? ajuda · q sair",
+	}
+	return dim(hints[m.screen])
 }
 
 func (m model) body() string {
 	switch {
+	case m.wiz != nil:
+		return m.wizardBody()
 	case m.help:
 		return helpText
 	case m.detail:
 		return m.paint(fit(m.detailTitle, m.w), lipgloss.NewStyle().Bold(true)) + "\n" + m.vp.View()
 	case m.err != nil:
-		return m.paint("erro ao carregar: ", fg(colRed)) + m.err.Error() + "\n\nr tenta de novo"
+		return m.paint("Não foi possível ler o servidor", fg(colRed).Bold(true)) + "\n\n" + m.err.Error() +
+			"\n\nr tenta de novo · q sai. Para diagnosticar: madeploy doctor " + m.env
 	case m.snap == nil:
-		return "carregando…"
+		return "Lendo o servidor e calculando o plano…\n\n" + m.paint("(só leitura; nada é alterado)", fg(colDim))
 	}
 	switch m.screen {
 	case scrDash:
@@ -199,44 +263,48 @@ func (m model) body() string {
 	return m.releasesView()
 }
 
-const helpText = `Telas
-  1 Painel      commit implantado × local, pendências, último deploy
+const helpText = `Telas (tab, ← → ou 1-6)
+  1 Painel      situação do ambiente e próximo passo
   2 Arquivos    A novo · M alterado · R renomeado · D removido · ! drift
-                enter mostra o diff local × produção
+                enter mostra o diff produção × repositório; / filtra
   3 Banco       instruções do diff de esquema por risco; enter = SQL
-  4 Permissões  o que será ajustado
+  4 Permissões  ajustes que o deploy vai aplicar
   5 Execução    etapas e log ao vivo do deploy/rollback
-  6 Releases    deploys/releases; enter = rollback
+  6 Releases    deploys anteriores; enter abre o assistente de rollback
 
-Teclas
-  tab ← → 1-6 telas · ↑↓ j k mover · enter abrir · esc voltar
-  / filtra arquivos · d deploy · c cancela entre etapas
-  r recarrega · q sai
+Assistentes
+  d             deploy: revisar → decidir → confirmar → executar
+  enter em 6    rollback: revisar → confirmar → executar
+  esc volta um passo; nada muda no servidor antes de digitar o ambiente.
 
-O plano é recalculado sob o lock no deploy; se mudou, o deploy
-recusa. Qualquer tecla fecha esta ajuda.`
+Outras teclas
+  ↑↓ j k mover · r recarrega · c cancela entre etapas · q sai
+
+O plano é recalculado sob o lock no deploy; se mudou desde a tela,
+o deploy recusa. Qualquer tecla fecha esta ajuda.`
 
 func (m model) dashboard() string {
 	s, p := m.snap, m.snap.Plan
 	var b strings.Builder
-	row := func(k, v string) { b.WriteString(fmt.Sprintf("%-11s %s\n", k, v)) }
-	row("implantado", fit(orDash(s.State.Commit), 12)+" por "+orDash(s.State.Operator)+" em "+when(s.State.DeployedAt))
-	if p != nil {
-		row("local", fit(p.Commit, 12)+" ("+p.Branch+")")
-		row("arquivos", fmt.Sprintf("%d a enviar, %d a remover", len(p.Files.Upload), len(p.Files.Delete)))
-		drift := fmt.Sprintf("%d arquivo(s)", len(p.Files.Drift))
-		if len(p.Files.Drift) > 0 {
-			drift = m.paint(drift+" alterado(s) à mão: deploy bloqueado", fg(colRed))
-		}
-		row("drift", drift)
-		row("migrações", fmt.Sprintf("%d pendente(s)", len(p.Migrations)))
-	}
+	row := func(k, v string) { b.WriteString(fit(fmt.Sprintf("  %-12s %s", k, v), m.w) + "\n") }
+	b.WriteString(m.paint("Situação", lipgloss.NewStyle().Bold(true)) + "\n")
+	row("no ar", short(s.State.Commit)+"  "+when(s.State.DeployedAt)+" por "+orDash(s.State.Operator))
 	if s.State.Release != "" {
 		row("release", s.State.Release)
 	}
-	if s.Locked {
-		row("lock", m.paint("ATIVO: deploy em andamento ou interrompido", fg(colYellow)))
+	if p == nil {
+		return b.String()
 	}
+	row("local", short(p.Commit)+"  branch "+p.Branch)
+	b.WriteString("\n" + m.paint("Pendências", lipgloss.NewStyle().Bold(true)) + "\n")
+	row("arquivos", fmt.Sprintf("%d a enviar · %d a remover", len(p.Files.Upload), len(p.Files.Delete)))
+	if n := len(p.Files.Drift); n > 0 {
+		row("drift", m.paint(fmt.Sprintf("%d alterado(s) à mão no servidor: decida no assistente de deploy", n), fg(colYellow)))
+	} else {
+		row("drift", "nenhum")
+	}
+	row("migrações", fmt.Sprintf("%d pendente(s)", len(p.Migrations)))
+	row("permissões", fmt.Sprintf("%d ajuste(s)", len(p.Permissions)))
 	destructive := 0
 	for _, r := range m.dbRows() {
 		if r.level == "destructive" || r.level == "skipped" {
@@ -244,19 +312,23 @@ func (m model) dashboard() string {
 		}
 	}
 	if destructive > 0 {
-		row("banco", m.paint(fmt.Sprintf("%d instrução(ões) destrutiva(s) no esquema", destructive), fg(colRed)))
+		row("esquema", m.paint(fmt.Sprintf("%d instrução(ões) destrutiva(s) no diff (tela 3)", destructive), fg(colRed)))
 	}
-	if p == nil {
-		return b.String()
+	if s.Locked {
+		row("lock", m.paint("ATIVO: deploy em andamento ou interrompido", fg(colYellow)))
 	}
 	for _, w := range p.Warnings {
-		b.WriteString(m.paint(fit("! "+w, m.w), fg(colYellow)) + "\n")
+		b.WriteString(m.paint(fit("  ! "+w, m.w), fg(colYellow)) + "\n")
 	}
-	if p.NoOp() {
-		b.WriteString("\nnada a fazer: o servidor já está no commit local\n")
-	} else {
-		b.WriteString("\nd inicia o deploy (o plano completo está nas telas 2 a 4)\n")
+	b.WriteString("\n" + m.paint("Próximo passo", lipgloss.NewStyle().Bold(true)) + "\n")
+	next := "d abre o assistente de deploy: revisar → decidir → confirmar → executar"
+	switch {
+	case s.Locked:
+		next = "aguarde o deploy em andamento; se nenhum estiver rodando: madeploy unlock " + m.env
+	case p.NoOp():
+		next = "nada a fazer: o servidor já está no commit local"
 	}
+	b.WriteString(fit("  "+next, m.w) + "\n")
 	return b.String()
 }
 
@@ -273,20 +345,22 @@ func (m model) window(n, cursor int) (int, int) {
 func (m model) filesView() string {
 	rows := m.fileRows()
 	var b strings.Builder
-	title := fmt.Sprintf("%d item(ns)", len(rows))
+	title := fmt.Sprintf("%d item(ns) · A novo · M alterado · R renomeado · D removido · ! drift", len(rows))
 	if m.filter.Value() != "" {
-		title += " · filtro: " + m.filter.Value()
+		title = fmt.Sprintf("%d de %d · filtro: %s", len(rows), len(m.allFileRows()), m.filter.Value())
 	}
-	b.WriteString(m.paint(title, fg(colDim)) + "\n")
+	b.WriteString(m.paint(fit(title, m.w), fg(colDim)) + "\n")
 	if len(rows) == 0 {
-		return b.String() + "nada a enviar"
+		if m.filter.Value() != "" {
+			return b.String() + "nenhum arquivo com esse nome · / altera o filtro"
+		}
+		return b.String() + "nada a enviar: os arquivos do servidor são iguais aos do repositório"
 	}
 	cur := min(m.cursor[scrFiles], len(rows)-1)
-	styles := map[string]lipgloss.Style{"A": fg(colGreen), "M": fg(colYellow), "R": fg(colAccent), "D": fg(colRed), "!": fg(colRed).Bold(true)}
 	from, to := m.window(len(rows), cur)
 	for i := from; i < to; i++ {
 		r := rows[i]
-		b.WriteString(m.paint(fit(fmt.Sprintf("%s %s %s", pointer(i == cur), r.kind, r.path), m.w), styles[r.kind]) + "\n")
+		b.WriteString(m.paint(fit(fmt.Sprintf("%s %s %s", pointer(i == cur), r.kind, r.path), m.w), kindStyle[r.kind]) + "\n")
 	}
 	return b.String()
 }
@@ -303,10 +377,10 @@ func (m model) dbView() string {
 	}
 	rows := m.dbRows()
 	if len(rows) == 0 {
-		return b.String() + "esquema do repositório = produção (sem instruções)"
+		return b.String() + "esquema do repositório = produção: nenhuma instrução"
 	}
 	cur := min(m.cursor[scrDB], len(rows)-1)
-	tags := map[string]string{"safe": "OK  ", "warning": "ATEN", "destructive": "!!  ", "skipped": "PULA"}
+	tags := map[string]string{"safe": "seguro    ", "warning": "atenção   ", "destructive": "DESTRUTIVO", "skipped": "fora      "}
 	styles := map[string]lipgloss.Style{"safe": fg(colGreen), "warning": fg(colYellow), "destructive": fg(colRed).Bold(true), "skipped": fg(colRed)}
 	from, to := m.window(len(rows), cur)
 	for i := from; i < to; i++ {
@@ -319,7 +393,7 @@ func (m model) dbView() string {
 
 func (m model) permsView() string {
 	if m.snap.Plan == nil || len(m.snap.Plan.Permissions) == 0 {
-		return "nenhum ajuste de permissão"
+		return "nenhum ajuste de permissão neste deploy"
 	}
 	var b strings.Builder
 	for _, op := range m.snap.Plan.Permissions {
@@ -330,7 +404,7 @@ func (m model) permsView() string {
 
 func (m model) execView() string {
 	if len(m.steps) == 0 && !m.running {
-		return "nenhuma execução nesta sessão: d inicia o deploy; enter em Releases faz rollback"
+		return "Nenhuma execução nesta sessão.\n\n  d          assistente de deploy\n  6 + enter  assistente de rollback"
 	}
 	done := 0
 	for _, s := range m.steps {
@@ -358,7 +432,7 @@ func (m model) execView() string {
 func (m model) releasesView() string {
 	rels := m.snap.Releases
 	if len(rels) == 0 {
-		return "nenhum deploy com backup/release ainda"
+		return "Nenhum deploy com backup ainda: o primeiro deploy aparece aqui."
 	}
 	var b strings.Builder
 	b.WriteString(m.paint(fit(fmt.Sprintf("   %-20s %-10s %-10s %s", "ID", "ANTES", "DEPOIS", "OPERADOR"), m.w), fg(colDim)) + "\n")
@@ -376,7 +450,7 @@ func (m model) releasesView() string {
 		}
 		b.WriteString(line + "\n")
 	}
-	b.WriteString("\nenter reverte o código para a linha (o banco não é alterado)")
+	b.WriteString("\n" + m.paint(fit("* = versão no ar · enter abre o assistente de rollback (o banco não é alterado)", m.w), fg(colDim)))
 	return b.String()
 }
 

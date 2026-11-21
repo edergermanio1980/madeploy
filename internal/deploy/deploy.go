@@ -77,7 +77,7 @@ func (d *Deployer) Run(ctx context.Context, o Options) (plan *Plan, err error) {
 	if !o.want("db") {
 		plan.Migrations = nil
 	}
-	if err := applyDriftPolicy(plan, o.OnDrift); err != nil {
+	if err := ApplyDriftPolicy(plan, o.OnDrift); err != nil {
 		return plan, err
 	}
 	if o.DryRun {
@@ -106,7 +106,9 @@ func (d *Deployer) Run(ctx context.Context, o Options) (plan *Plan, err error) {
 	return plan, d.execute(ctx, plan, id, o)
 }
 
-func applyDriftPolicy(p *Plan, policy string) error {
+// ApplyDriftPolicy removes drifted paths from the plan for "ignore"; it errors
+// (blocks) when there is drift and no policy.
+func ApplyDriftPolicy(p *Plan, policy string) error {
 	if len(p.Files.Drift) == 0 {
 		return nil
 	}

@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Não lançado]
+- TUI com assistentes: deploy (revisar → decidir → confirmar → executar) e rollback (revisar → confirmar → executar), com etapas visíveis no topo e `esc` para voltar. O drift agora se resolve na própria TUI (sobrescrever ou manter), e migrações destrutivas/tabela grande se liberam por caixa de seleção; antes o deploy pela TUI só falhava.
+- `madeploy tui` sem ambiente mostra a lista para escolher (direto, se houver um só).
+- Cabeçalho com indicador de estado (em dia, mudanças, drift, lock, executando); painel com "próximo passo"; rodapé com as teclas de cada tela; riscos por extenso (`seguro`, `atenção`, `DESTRUTIVO`); estados vazios e de erro explicam o que fazer.
 - `init --pull-to`: conta antes o que vai baixar (mesmas exclusões do download) e mostra progresso ao vivo: arquivos e bytes feitos/total, %, velocidade, tempo restante e arquivo atual. Fora de terminal, uma linha a cada 5s; `--json`, silencioso. O baseline informa o que está calculando e quanto levou.
 - Corrigido: `init --pull-to .` (destino relativo) era recusado com "entrada fora do destino".
 

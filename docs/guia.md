@@ -388,7 +388,7 @@ Veja a [seção 8](#8-interface-interativa-tui).
 
 ## 7. Referência de comandos
 
-Forma geral: `madeploy <comando> <ambiente> [flags]`. O **ambiente é obrigatório** em todos, menos no `init` sem argumentos. `madeploy status` sem o ambiente dá `accepts 1 arg(s), received 0`.
+Forma geral: `madeploy <comando> <ambiente> [flags]`. O **ambiente é obrigatório** em todos, menos no `init` sem argumentos e na `tui` (que pergunta). `madeploy status` sem o ambiente dá `accepts 1 arg(s), received 0`.
 
 ### Flags globais
 
@@ -481,9 +481,9 @@ Registra telas novas em `system_program` e nos grupos de `programs.groups`, e va
 | `--apply` | Aplica agora, com backup. |
 | `--allow-broken-menu` | Não falha quando o menu aponta para uma classe inexistente. |
 
-### `tui <amb>`
+### `tui [amb]`
 
-Interface interativa ([seção 8](#8-interface-interativa-tui)).
+Interface interativa com assistentes de deploy e rollback ([seção 8](#8-interface-interativa-tui)). Sem o ambiente, mostra a lista para escolher.
 
 ### `completion`
 
@@ -494,35 +494,66 @@ Gera o autocompletar do shell: `madeploy completion zsh > "${fpath[1]}/_madeploy
 ## 8. Interface interativa (TUI)
 
 ```sh
-madeploy tui production
+madeploy tui              # escolhe o ambiente numa lista (direto, se houver só um)
+madeploy tui production   # abre direto no ambiente
 ```
 
-O argumento é o **ambiente**, não a tela. As telas se abrem pelas teclas, já dentro da TUI.
+O cabeçalho mostra o ambiente, a estratégia, o servidor e um **indicador de estado**:
+
+| Indicador | Significado |
+|---|---|
+| `✓ em dia` | O servidor já está no commit local. |
+| `● N mudança(s) para enviar` | Há arquivos ou migrações pendentes. |
+| `▲ drift no servidor` | Alguém alterou arquivos à mão; o assistente pede uma decisão. |
+| `■ lock ativo` | Outro deploy em andamento (ou interrompido). |
+| `▶ executando` | Deploy ou rollback rodando. |
+
+### Telas
 
 | Tecla | Tela | O que mostra |
 |---|---|---|
-| `1` | Painel | Commit no ar × local, pendências, drift, lock. |
-| `2` | Arquivos | Lista A/M/D/R. `enter` abre o diff local × produção; `/` filtra. |
-| `3` | Banco | Migrações pendentes por risco e o SQL completo. |
-| `4` | Permissões | O que será ajustado. |
+| `1` | Painel | Situação (no ar × local), pendências e o **próximo passo**. |
+| `2` | Arquivos | Lista A/M/R/D/! com legenda. `enter` abre o diff produção × repositório; `/` filtra. |
+| `3` | Banco | Instruções do diff de esquema por risco (`seguro`, `atenção`, `DESTRUTIVO`); `enter` mostra o SQL completo. |
+| `4` | Permissões | Ajustes que o deploy vai aplicar. |
 | `5` | Execução | Etapas, barra de progresso e log ao vivo. |
-| `6` | Releases | Deploys anteriores; `enter` faz rollback. |
+| `6` | Releases | Deploys anteriores (`*` = no ar); `enter` abre o assistente de rollback. |
+
+### Assistente de deploy (`d`)
+
+Nada muda no servidor até o último passo. `esc` volta um passo; no primeiro, cancela.
+
+1. **Revisar**: de qual commit para qual, quantos arquivos novos, alterados e removidos, migrações, permissões, hooks, a URL do healthcheck e a lista de arquivos.
+2. **Decidir**: só aparece quando é preciso.
+   - **Drift**: escolha entre *sobrescrever com a versão do repositório* (o backup guarda a versão manual) ou *manter a versão do servidor*. O assistente não avança sem essa escolha.
+   - **Migrações**: marque *permitir instruções destrutivas* e/ou *permitir ALTER em tabela grande*. Desmarcado (o padrão), o deploy para antes de mexer no banco se encontrar uma delas.
+3. **Confirmar**: resumo das escolhas e o nome do ambiente digitado. Se não conferir, você continua no passo e tenta de novo.
+4. **Executar**: a tela de Execução mostra o andamento. No fim, as etapas do assistente ficam `✓` (ou `✗` na que falhou), e o rodapé diz o resultado e o próximo passo.
+
+O assistente não abre com lock ativo ou quando não há nada a fazer; o rodapé explica o motivo.
+
+### Assistente de rollback (`6` → `enter`)
+
+1. **Revisar**: o que está no ar, para onde volta e como. Com releases, o `current` troca de release. Com in-place, os backups são restaurados do mais novo ao mais antigo. Lembra que **o banco não é revertido**.
+2. **Confirmar**: digite o nome do ambiente.
+3. **Executar**.
+
+### Teclas
 
 | Tecla | Ação |
 |---|---|
 | `tab` / `→` / `l` · `shift+tab` / `←` / `h` | Próxima / tela anterior. |
 | `↑` `↓` / `k` `j` | Navegar na lista. |
-| `enter` | Abrir item (diff, rollback). |
+| `enter` | Abrir item (diff, SQL, assistente de rollback). |
 | `/` | Filtrar arquivos. |
-| `d` | Deploy (pede para digitar o nome do ambiente). |
+| `d` | Assistente de deploy. |
 | `c` | Cancelar o deploy em andamento (entre etapas). |
 | `r` | Recarregar do servidor. |
 | `?` | Ajuda. |
-| `q` / `esc` | Sair / fechar. |
+| `q` | Sair (bloqueado durante um deploy). |
+| No assistente | `↑↓` escolher · `espaço`/`enter` marcar · `→` continuar · `←`/`esc` voltar |
 
-A TUI usa as mesmas funções dos comandos. O plano é recalculado sob o lock, e se mudou desde que você o viu na tela, o deploy recusa. Funciona em 80×24 e respeita `NO_COLOR`.
-
----
+O rodapé de cada tela mostra só as teclas que valem ali. A TUI usa as mesmas funções dos comandos: o plano é recalculado sob o lock, e se mudou desde que você o viu, o deploy recusa. Funciona a partir de 60 colunas e respeita `NO_COLOR`.
 
 ## 9. Banco de dados e migrações
 
@@ -684,7 +715,7 @@ madeploy deploy production --yes --json > plano.json 2> eventos.jsonl
 |---|---|
 | `command not found: madeploy` | `~/go/bin` fora do `PATH` ([seção 2](#2-instalação)). |
 | `accepts 1 arg(s), received 0` | Faltou o ambiente: `madeploy status production`. |
-| `ambiente "x" não existe (disponíveis: production)` | O argumento é o **ambiente**. Telas da TUI se abrem com as teclas 1–6. |
+| `ambiente "x" não existe (disponíveis: production)` | O argumento é o **ambiente**. Telas da TUI se abrem com as teclas 1–6; `madeploy tui` sem argumento mostra a lista. |
 | erro de `known_hosts` / host desconhecido | Conecte uma vez com `ssh <alias>` e confira a impressão digital. |
 | `unable to authenticate` | Chave não instalada (`ssh-copy-id`) ou com senha fora do agente (`ssh-add`). |
 | `… já tem manifesto; use --force` | O baseline já existe. Só use `--force` se tiver certeza de que o servidor está no estado certo. |
