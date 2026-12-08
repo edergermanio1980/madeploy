@@ -244,10 +244,13 @@ func TestRemoteLintFailureLeavesServerUntouched(t *testing.T) {
 	}
 	write(t, f.repo, "index.php", "<?php syntax error")
 	f.commit("quebrado")
-	f.d.Env.PHP = "false" // php -l fails on the server
+	f.d.Env.PHP = "sh -c 'echo erro-de-sintaxe >&2; exit 1'" // php -l fails on the server
 	_, err := f.d.Run(ctx, Options{})
 	if err == nil || !strings.Contains(err.Error(), "nenhum arquivo da aplicação foi alterado") {
 		t.Fatalf("lint remoto deveria abortar antes da troca: %v", err)
+	}
+	if !strings.Contains(err.Error(), "erro-de-sintaxe") {
+		t.Fatalf("o erro do php -l deveria aparecer: %v", err)
 	}
 	if read(t, f.server, "index.php") != "<?php // v1" {
 		t.Fatal("servidor alterado apesar do lint falhar")

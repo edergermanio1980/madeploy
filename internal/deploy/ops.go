@@ -119,8 +119,10 @@ func (d *Deployer) lintLocal(ctx context.Context, p *Plan) error {
 func (d *Deployer) lintRemote(ctx context.Context, p *Plan, id string) error {
 	php := remote.Quote(d.Env.PHP)
 	for _, part := range chunk(phpFiles(p), 200) {
+		// php -l writes the parse error to stderr, which ExitError keeps; capturing
+		// and reprinting it would land on stdout and be silently dropped.
 		cmd := "cd " + remote.Quote(d.MD("staging", id)) + " && for f in " + remote.Cmd(part...) +
-			"; do out=$(" + php + " -l \"$f\" 2>&1) || { printf '%s\\n' \"$out\"; exit 1; }; done"
+			"; do " + php + " -l \"$f\" || exit 1; done"
 		if _, err := remote.Run(ctx, d.Host, cmd); err != nil {
 			return fmt.Errorf("php -l no servidor: %w", err)
 		}
