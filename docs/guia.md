@@ -469,6 +469,7 @@ Traz do servidor para o repositório os arquivos com drift (ou só os indicados)
 | `db diff <amb> [--name X] [--allow-destructive]` | Compara o `schema/` local com produção e gera `migrations/<ts>_<X>.sql`. Sem `--allow-destructive`, os `DROP`s ficam fora. |
 | `db apply <amb> [--allow-destructive] [--allow-large] [--resume]` | Aplica as migrações pendentes agora, com backup das tabelas afetadas. |
 | `db status <amb>` | Migrações aplicadas, pendentes e parciais. |
+| `db sync <amb>` | Copia esquema **e dados** do ambiente para o banco local de `databases.<conn>.local` ([config](config.md)). Sentido único: o ambiente só é lido. O dump é baixado e conferido antes de tocar no local. Tabelas de mesmo nome são substituídas (sem backup); as que só existem no local ficam. |
 | `db resolve <amb> <migração>` | Marca como aplicada uma migração que você terminou à mão. |
 
 ### `sync programs <amb>`
@@ -703,7 +704,7 @@ madeploy deploy production --yes --json > plano.json 2> eventos.jsonl
 - **Sem segredos no `madeploy.yaml`**: credenciais vêm do servidor ou de variáveis de ambiente.
 - **Comandos remotos escapados**: nenhum caminho ou nome vira comando de shell sem aspas.
 - **sudo mínimo**: só o reload do PHP/Apache, com `sudo -n` (nunca pede senha).
-- **Dados de pacientes**: mantenha as pastas de upload no `exclude` e no `.gitignore` ([5.3](#53-gitignore-e-exclude-andam-juntos)). Se algum dado foi baixado para a sua máquina antes do `exclude`, apague a cópia local.
+- **Dados de pacientes**: mantenha as pastas de upload no `exclude` e no `.gitignore` ([5.3](#53-gitignore-e-exclude-andam-juntos)). Se algum dado foi baixado para a sua máquina antes do `exclude`, apague a cópia local. O `db sync` também traz dados reais: use só em máquina com disco criptografado e apague o banco quando não precisar mais.
 - **Scripts expostos**: arquivos como `phpinfo()` ou scripts de manutenção na raiz pública ficam acessíveis pelo navegador. O `doctor` aponta rotas expostas. Remova o que não deveria estar no ar.
 - **Pasta `.madeploy/` no servidor**: se ela ficar dentro do DocumentRoot, bloqueie o acesso web a ela no `.htaccess` (`RedirectMatch 404 /\.madeploy`).
 

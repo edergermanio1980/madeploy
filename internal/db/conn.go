@@ -108,18 +108,27 @@ func Open(ctx context.Context, h remote.Host, appPath, conn, configRel string) (
 			return nil, fmt.Errorf("túnel para %s: %w", c, err)
 		}
 	}
+	if err := s.connect(ctx); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// connect opens and pings s.Addr, closing the session on failure.
+func (s *Session) connect(ctx context.Context) (err error) {
+	c := s.Conn
 	cfg := mysql.NewConfig()
 	cfg.User, cfg.Passwd, cfg.Net, cfg.Addr, cfg.DBName = c.User, c.Pass, "tcp", s.Addr, c.DB
 	cfg.ParseTime = true
 	cfg.Timeout = 15 * time.Second
 	if s.DB, err = sql.Open("mysql", cfg.FormatDSN()); err != nil {
 		s.Close()
-		return nil, err
+		return err
 	}
 	s.DB.SetMaxOpenConns(1) // migrations run on one connection, in order
 	if err := s.DB.PingContext(ctx); err != nil {
 		s.Close()
-		return nil, fmt.Errorf("conectando em %s: %w", c, err)
+		return fmt.Errorf("conectando em %s: %w", c, err)
 	}
-	return s, nil
+	return nil
 }

@@ -53,3 +53,28 @@ func TestUnknownKeysAreErrors(t *testing.T) {
 		t.Fatal("chave desconhecida deveria falhar (evita erro de digitação silencioso)")
 	}
 }
+
+func TestLocalDatabase(t *testing.T) {
+	const base = "environments: {p: {ssh: h, path: /app}}\nprograms: {connection: a}\ndatabases: {a: {local: %s}}\n"
+	for in, ok := range map[string]bool{
+		"{name: x, user: root}":                              true,
+		"{name: x, user: root, host: localhost, port: 3307}": true,
+		"{name: x, user: root, host: \"::1\"}":               true,
+		"{name: x, user: root, host: db.producao.com}":       false,
+		"{name: x, user: root, host: 10.0.0.5}":              false,
+		"{name: x}":                                          false,
+		"{name: x, user: root, ignore: [system_sql_log, system_change_log_2025-07-20]}": true,
+		"{name: x, user: root, ignore: [\"a b\"]}":                                      false,
+		"{name: x, user: root, ignore: [outro.tabela]}":                                 false,
+		"{name: x, user: root, port: 70000}":                                            false,
+		"{name: x, user: root, pass: segredo}":                                          false,
+	} {
+		c, err := Parse([]byte(strings.Replace(base, "%s", in, 1)))
+		if (err == nil) != ok {
+			t.Errorf("%s: err = %v", in, err)
+		}
+		if err == nil && (c.Databases["a"].Local.Port == 0 || c.Databases["a"].Local.Host == "") {
+			t.Errorf("%s: sem padrão de host/porta", in)
+		}
+	}
+}

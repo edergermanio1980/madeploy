@@ -32,9 +32,9 @@ func open(cmd *cobra.Command, a *app, conn string) (*db.Session, error) {
 
 func dbCmd() *cobra.Command {
 	var conn string
-	c := &cobra.Command{Use: "db", Short: "Esquema e migrações (pull, diff, apply, status, resolve)"}
+	c := &cobra.Command{Use: "db", Short: "Esquema e migrações (pull, diff, apply, status, resolve) e cópia para o banco local (sync)"}
 	c.PersistentFlags().StringVar(&conn, "conn", "", "conexão (padrão: todas de databases)")
-	c.AddCommand(dbPullCmd(&conn), dbDiffCmd(&conn), dbApplyCmd(&conn), dbStatusCmd(&conn), dbResolveCmd(&conn))
+	c.AddCommand(dbPullCmd(&conn), dbDiffCmd(&conn), dbApplyCmd(&conn), dbStatusCmd(&conn), dbResolveCmd(&conn), dbSyncCmd(&conn))
 	return c
 }
 

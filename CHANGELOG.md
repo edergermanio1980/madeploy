@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Não lançado]
+- `db sync <ambiente>`: copia esquema e dados do ambiente para o banco local configurado em `databases.<conexão>.local`. Só aceita destino em loopback, recusa se for o mesmo servidor MySQL da origem e só altera o local depois de o dump chegar inteiro. Não precisa de cliente MySQL na máquina local. `local.ignore` deixa tabelas fora da cópia.
 - TUI com assistentes: deploy (revisar → decidir → confirmar → executar) e rollback (revisar → confirmar → executar), com etapas visíveis no topo e `esc` para voltar. O drift agora se resolve na própria TUI (sobrescrever ou manter), e migrações destrutivas/tabela grande se liberam por caixa de seleção; antes o deploy pela TUI só falhava.
 - `madeploy tui` sem ambiente mostra a lista para escolher (direto, se houver um só).
 - Cabeçalho com indicador de estado (em dia, mudanças, drift, lock, executando); painel com "próximo passo"; rodapé com as teclas de cada tela; riscos por extenso (`seguro`, `atenção`, `DESTRUTIVO`); estados vazios e de erro explicam o que fazer.

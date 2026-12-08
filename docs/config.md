@@ -25,6 +25,12 @@ databases:                        # nome = conexão Adianti
     backup: tables                     # tables (só as afetadas) | full | none
     large_table_rows: 100000           # ALTER acima disso exige --allow-large
     dump_options: [--skip-ssl-verify-server-cert]   # flags extras do mysqldump do servidor
+    local:                             # destino do `db sync`; sem este bloco a conexão não é sincronizada
+      host: 127.0.0.1                  # padrão; só loopback é aceito
+      port: 3306                       # padrão
+      name: sisvita                    # o banco precisa existir
+      user: root                       # senha em MADEPLOY_LOCAL_SISVITA_PASS, nunca aqui
+      ignore: [system_sql_log]         # tabelas fora do db sync (esquema e dados); a local, se existir, não é tocada
   permission: { config: app/config/permission.php }
   log:        { config: app/config/log.php, backup: none }
 
@@ -72,6 +78,8 @@ Nunca empacotados, nunca contados como drift, nunca removidos:
 ## Credenciais
 
 Lidas do `app/config/<conexão>.php` **do servidor**, em memória, sem executar PHP. Para sobrescrever: `MADEPLOY_<CONEXAO>_{HOST,PORT,NAME,USER,PASS}` (ex.: `MADEPLOY_SISVITA_PASS`). `localhost` vira `127.0.0.1` visto do servidor. O banco só é acessado pelo túnel SSH. Para o `mysqldump` remoto, a senha vai num arquivo `0600` temporário (`--defaults-extra-file`), apagado mesmo em caso de erro.
+
+O banco local do `db sync` usa só o bloco `local:` e `MADEPLOY_LOCAL_<CONEXAO>_PASS` (hífen vira `_`). As variáveis `MADEPLOY_<CONEXAO>_*` são do servidor e não valem para ele. Conexões com a mesma origem e o mesmo destino são copiadas uma vez só, com as listas `ignore` somadas. MySQL em Docker precisa publicar a porta na máquina (`ports: ["127.0.0.1:3306:3306"]`).
 
 ## Layout
 

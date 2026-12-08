@@ -11,6 +11,14 @@ go install github.com/vitalsoft/madeploy/cmd/madeploy@latest      # ou os binár
 go install github.com/sqldef/sqldef/v3/cmd/mysqldef@v3.11.30       # só para db pull/diff
 ```
 
+A partir do código-fonte, `scripts/install.sh` compila para o sistema e a arquitetura do destino (macOS ou Linux) e instala o binário:
+
+```sh
+scripts/install.sh --local                                         # nesta máquina, em $(go env GOPATH)/bin
+scripts/install.sh --ssh --user=server --server=192.168.4.17       # em outro PC, em ~/.local/bin
+scripts/install.sh --ssh --user=server --server=192.168.4.17 --prefix=/usr/local/bin --sudo
+```
+
 No servidor: `sh`, `tar`, `gzip`, `sha256sum`, `find`, o `php` de produção (para o lint) e `mysqldump` (para o backup do banco). `setfacl` é usado se existir. Nada é instalado lá.
 
 ## Primeiro uso (saindo do deploy do MadBuilder)
@@ -73,6 +81,7 @@ Ctrl-C só cancela entre etapas; nenhuma etapa é interrompida no meio.
 | `releases <env>` | deploys com backup disponível |
 | `drift pull <env> [arquivo...]` | traz do servidor os arquivos com drift para o repositório |
 | `db pull\|diff\|apply\|status\|resolve <env> [--conn X]` | esquema e migrações |
+| `db sync <env> [--conn X]` | copia o banco do ambiente (esquema e dados) para o banco local de `databases.<conn>.local` |
 | `sync programs <env> [--apply]` | registra telas novas em `system_program` e nos grupos; valida os menus XML |
 | `logs <env> [--id ID] [--follow]` | log JSON do deploy (gravado no servidor e em `.madeploy/logs/` local) |
 | `doctor <env>` | permissões erradas, config legível, token do MadBuilder, lock, rotas expostas |

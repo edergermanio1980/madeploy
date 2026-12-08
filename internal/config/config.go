@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -88,10 +89,20 @@ type Modes struct {
 }
 
 type Database struct {
-	Config         string   `yaml:"config"` // app/config/<conn>.php on the server
-	Backup         string   `yaml:"backup"` // tables|full|none
-	LargeTableRows int64    `yaml:"large_table_rows"`
-	DumpOptions    []string `yaml:"dump_options"` // extra mysqldump flags, e.g. --skip-ssl-verify-server-cert
+	Config         string         `yaml:"config"` // app/config/<conn>.php on the server
+	Backup         string         `yaml:"backup"` // tables|full|none
+	LargeTableRows int64          `yaml:"large_table_rows"`
+	DumpOptions    []string       `yaml:"dump_options"` // extra mysqldump flags, e.g. --skip-ssl-verify-server-cert
+	Local          *LocalDatabase `yaml:"local"`        // target of db sync; nil = not synced
+}
+
+// LocalDatabase is the developer's copy. The password is never in this file.
+type LocalDatabase struct {
+	Host   string   `yaml:"host"` // loopback only
+	Port   int      `yaml:"port"`
+	Name   string   `yaml:"name"`
+	User   string   `yaml:"user"`
+	Ignore []string `yaml:"ignore"` // tables left out of db sync; the local ones are not touched
 }
 
 type Programs struct {
@@ -103,9 +114,10 @@ type Programs struct {
 }
 
 var (
-	modeRe = regexp.MustCompile(`^0[0-7]{3}$`)
-	nameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
-	userRe = regexp.MustCompile(`^[a-z_][a-z0-9_.-]*$`)
+	modeRe  = regexp.MustCompile(`^0[0-7]{3}$`)
+	nameRe  = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+	tableRe = regexp.MustCompile(`^[A-Za-z0-9_$-]+$`)
+	userRe  = regexp.MustCompile(`^[a-z_][a-z0-9_.-]*$`)
 )
 
 // Load reads, defaults and validates the file. Unknown keys are errors.
@@ -157,6 +169,7 @@ func (c *Config) applyDefaults() {
 		if db.LargeTableRows == 0 {
 			db.LargeTableRows = 100000
 		}
+		db.Local = db.Local.withDefaults()
 		c.Databases[name] = db
 	}
 	for name, e := range c.Environments {
@@ -180,6 +193,20 @@ func (c *Config) applyDefaults() {
 		}
 		c.Environments[name] = e
 	}
+}
+
+func (l *LocalDatabase) withDefaults() *LocalDatabase {
+	if l == nil {
+		return nil
+	}
+	out := *l
+	if out.Host == "" || out.Host == "localhost" {
+		out.Host = "127.0.0.1"
+	}
+	if out.Port == 0 {
+		out.Port = 3306
+	}
+	return &out
 }
 
 // Validate returns every problem found, not just the first.
@@ -253,6 +280,22 @@ func (c *Config) Validate() error {
 		}
 		if db.Backup != "tables" && db.Backup != "full" && db.Backup != "none" {
 			add("databases.%s.backup: use tables, full ou none", name)
+		}
+		if l := db.Local; l != nil {
+			if ip := net.ParseIP(l.Host); ip == nil || !ip.IsLoopback() {
+				add("databases.%s.local.host: %q não é desta máquina (use 127.0.0.1); o db sync sobrescreve este banco", name, l.Host)
+			}
+			if l.Port < 1 || l.Port > 65535 {
+				add("databases.%s.local.port: %d inválida", name, l.Port)
+			}
+			if l.Name == "" || l.User == "" {
+				add("databases.%s.local: name e user são obrigatórios", name)
+			}
+			for _, t := range l.Ignore {
+				if !tableRe.MatchString(t) {
+					add("databases.%s.local.ignore: tabela %q inválida (só o nome, sem banco)", name, t)
+				}
+			}
 		}
 		for _, o := range db.DumpOptions {
 			if !strings.HasPrefix(o, "--") || strings.HasPrefix(o, "--defaults") {
